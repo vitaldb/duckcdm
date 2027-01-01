@@ -4,6 +4,14 @@ import os
 import sys
 
 
+def _need(cmd, *modules):
+    """Name the install command instead of ending in a traceback when the [server] extra is missing."""
+    from importlib.util import find_spec
+    missing = [m for m in modules if find_spec(m) is None]
+    if missing:
+        sys.exit(f'duckcdm {cmd} needs {", ".join(missing)}. Install with: pip install "duckcdm[server]"')
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog='duckcdm', description='OMOP CDM / ATLAS-compatible tools on DuckDB')
     sub = ap.add_subparsers(dest='cmd', required=True)
@@ -75,6 +83,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     from .sqlrender import dialects, render, translate
     if a.cmd == 'serve':
+        _need(a.cmd, 'duckdb', 'fastapi', 'uvicorn')
         import uvicorn
         from .webapi.app import create_app
         from .webapi.sources import Source
@@ -106,6 +115,7 @@ def main(argv=None):
         uvicorn.run(app, host=a.host, port=a.port, log_level='warning', ws='none')
         return 0
     if a.cmd == 'views':
+        _need(a.cmd, 'duckdb')
         import duckdb
         from .omop import create_parquet_views
         con = duckdb.connect(a.db)
@@ -122,6 +132,7 @@ def main(argv=None):
         con.close()
         return 0
     if a.cmd == 'export-parquet':
+        _need(a.cmd, 'duckdb')
         import duckdb
         from .omop import export_parquet
         con = duckdb.connect(a.db, read_only=True)
@@ -135,6 +146,7 @@ def main(argv=None):
                        [t for t in a.tables.split(',') if t] or None, log=lambda m: print(m, flush=True))
         return 0
     if a.cmd == 'achilles':
+        _need(a.cmd, 'duckdb')
         import time
         import duckdb
         from .achilles import run_achilles
@@ -143,7 +155,8 @@ def main(argv=None):
         t0 = time.time()
         src = Source(1, 'CDM', 'CDM', a.db, a.cdm, a.vocab, a.results, memory_limit=a.memory_limit, threads=a.threads)
         skip = {int(x) for x in a.skip.split(',') if x.strip()}
-        done, failed = Reports(src).build(log=lambda m: print(m, flush=True), resume=a.resume, skip=skip)
+        done, failed = Reports(src).build(log=lambda m: print(m, flush=True), resume=a.resume, skip=skip,
+                                          small_cell_count=a.small_cell)
         print(f'{len(done)} analyses, {len(failed)} failed, {time.time() - t0:.1f}s')
         if a.export and not failed:
             from .omop import export_results
